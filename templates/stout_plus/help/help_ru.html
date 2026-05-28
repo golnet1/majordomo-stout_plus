@@ -1,0 +1,47 @@
+<h3 style="margin-top:0;">Справка: Stout Plus</h3>
+
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Назначение</strong></div>
+  <div class="panel-body">
+    <p>Модуль опрашивает котёл по HTTP (JSON) и отображает параметры на странице модуля и в объекте MajorDoMo. Поддерживается запись уставок тем же способом, что и веб-интерфейс котла (JSON POST с телом вида <code>[значение]</code>).</p>
+    <p>При установке создаётся класс <strong>StoutBoiler</strong> и объект по умолчанию <strong>stout_boiler</strong> — его можно использовать в сценариях и панелях.</p>
+  </div>
+</div>
+
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Настройки</strong></div>
+  <div class="panel-body">
+    <ul class="list-unstyled" style="margin-bottom:0;">
+      <li><strong>IP котла</strong> — адрес устройства в LAN. Если задать в настройках модуля, он дублируется в свойство <code>IP</code> объекта (удобно для резервного чтения из объекта).</li>
+      <li><strong>Логин и пароль</strong> — учётная запись веб-интерфейса котла. Нужны, если при опросе или записи ответ <strong>401 Unauthorized</strong>: модуль повторит запрос с сессией/cookie и при необходимости с HTTP Basic. Для открытого чтения без авторизации поля можно оставить пустыми.</li>
+      <li><strong>Привязанный объект</strong> — имя объекта класса StoutBoiler (по умолчанию <code>stout_boiler</code>). Меняйте только если создали другой объект или несколько котлов.</li>
+      <li><strong>Полное удаление при снятии модуля</strong> (галочка в настройках) — редкая опция: при удалении модуля из системы в базе вычищается весь класс StoutBoiler (объекты, свойства, история). При сохранении с включённой галочкой браузер запросит подтверждение. По умолчанию выключено.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Раздел «Задать на котле»</strong></div>
+  <div class="panel-body">
+    <p>Укажите только те поля, которые нужно изменить; пустые не отправляются.</p>
+    <ul>
+      <li><strong>Режим</strong> — в списке и в свойстве объекта <code>setMode</code> используется код <strong>0…4</strong> (на котёл — <code>switch_mode</code> с телом <code>[код]</code>). Подписи 0=отопление, 1=недельный, 2=комнатный, 3=уличный, 4=антизамерзание. В сценариях по-прежнему можно задавать и русское имя режима — модуль переведёт в код.</li>
+      <li><strong>Уставка теплоносителя, комнаты, ГВС</strong> — в <code>change_crrtrg</code>, <code>change_rmtrg</code>, <code>change_dhwtrg</code>.</li>
+      <li><strong>ГВС вкл/выкл</strong> — <code>switch_dhw</code> с телом <code>[1]</code> или <code>[0]</code>.</li>
+      <li><strong>Уличная зависимость (SetDepNumber)</strong> — для режима «Уличный»: <code>change_outtrg</code>.</li>
+    </ul>
+    <p class="text-muted small">После отправки выполняется повторный опрос котла. Если вы не меняли значение относительно текущего в объекте, модуль может не слать лишний запрос (фильтр совпадений).</p>
+  </div>
+</div>
+
+<div class="panel panel-default">
+  <div class="panel-heading"><strong>Сценарии и свойства объекта</strong></div>
+  <div class="panel-body">
+    <p>Для свойств <code>setMode</code>, <code>SetTempCarrier</code>, <code>setTempRoom</code>, <code>settedTemperatureOfDHW</code>, <code>SetDepNumber</code>, <code>settedDHWmode</code> при смене значения в MajorDoMo команды на котёл отправляет этот же модуль (привязка через <code>LINKED_MODULES</code> в <code>pvalues</code>).</p>
+    <p>При первом открытии страницы модуля после обновления привязки обновляются автоматически.</p>
+  </div>
+</div>
+
+<p>
+  <a href="?" class="btn btn-default"><i class="glyphicon glyphicon-arrow-left"></i> К модулю</a>
+</p>

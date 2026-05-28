@@ -1,0 +1,209 @@
+[#if VIEW_MODE=""#]
+<div class="row stout-plus-brand" style="margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #e8e8e8;">
+  <div class="col-xs-12">
+    <a href="https://www.stout.ru/" target="_blank" rel="noopener noreferrer" title="Официальный сайт STOUT">
+      <img src="../templates/stout_plus/img/stout-logo.png" alt="STOUT" style="height:48px;width:auto;max-width:100%;">
+    </a>
+  </div>
+</div>
+<div class="row stout-plus-toolbar" style="margin-bottom:14px;">
+  <div class="col-md-3 col-sm-4 col-xs-12">
+    <div class="clearfix" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;">
+      <a class="btn btn-default" href="#stout_settings" data-toggle="collapse"><i class="glyphicon glyphicon-cog"></i> Настройки</a>
+      <span id="stout_boiler_status" class="[#BOILER_STATUS_CLASS#]" style="font-weight:600;white-space:nowrap;">[#BOILER_STATUS_TEXT#]</span>
+    </div>
+  </div>
+  <div class="col-md-6 col-sm-5 col-xs-12" style="min-height:34px;">
+    [#module name="xray" action="service" cycle="stout_plus"#]
+  </div>
+  <div class="col-md-3 col-sm-3 col-xs-12 text-right" style="padding-top:4px;white-space:nowrap;">
+    <a href="?view_mode=show_help" class="btn btn-default btn-sm" title="Справка по модулю"><i class="glyphicon glyphicon-question-sign"></i> Справка</a>
+    <span style="display:inline-block;width:8px;"></span>
+    <button type="button" class="btn btn-primary btn-sm" data-toggle="modal" data-target="#stout_about" title="О модуле">О модуле <span class="glyphicon glyphicon-info-sign"></span></button>
+  </div>
+</div>
+
+[#if CONTROL_MESSAGE!=""#]
+<div class="alert alert-info alert-dismissible" role="alert">
+  <button type="button" class="close" data-dismiss="alert">&times;</button>
+  [#CONTROL_MESSAGE#]
+</div>
+[#endif#]
+
+<div class="collapse" id="stout_settings">
+  <div class="well">
+    <form action="?" method="post" class="form-horizontal" onsubmit="var c=document.getElementById('stout_full_uninstall'); if (c &amp;&amp; c.checked &amp;&amp; !confirm('Включена опция «полное удаление при снятии модуля». При удалении модуля класс StoutBoiler, все его объекты, свойства и история будут безвозвратно удалены из базы. Сохранить настройку?')) { return false; } return true;">
+      <div class="form-group">
+        <label class="control-label">IP котла</label>
+        <input type="text" name="boiler_ip" class="form-control" value="[#BOILER_IP#]" placeholder="192.168.x.x" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label class="control-label">Логин веб-интерфейса</label>
+        <input type="text" name="boiler_login" class="form-control" value="[#BOILER_LOGIN#]" placeholder="если котёл отдаёт 401 при запросах" autocomplete="username">
+        <span class="help-block small">Используется для авторизации при опросе и записи, если без логина/пароля котёл отвечает 401.</span>
+      </div>
+      <div class="form-group">
+        <label class="control-label">Пароль</label>
+        <input type="password" name="boiler_password" class="form-control" value="" placeholder="Оставьте пустым, чтобы не менять сохранённый" autocomplete="new-password">
+        <span class="help-block small">Чтобы сменить пароль — введите новый; чтобы оставить старый в конфиге — не заполняйте поле.</span>
+      </div>
+      <div class="form-group">
+        <label class="control-label">Объект котла (класс StoutBoiler)</label>
+        <select name="linked_object" class="form-control">
+          <option value="">—</option>
+          [#begin OBJECTS#]
+          <option value="[#TITLE#]" [#if TITLE="<#LINKED_OBJECT#>"#]selected[#endif#]>[#TITLE#]</option>
+          [#end OBJECTS#]
+        </select>
+        <span class="help-block small">По умолчанию при установке создаётся <strong>stout_boiler</strong> — обычно менять не нужно.</span>
+      </div>
+      <div class="form-group">
+        <div class="checkbox">
+          <label>
+            <input type="checkbox" name="full_uninstall_on_remove" id="stout_full_uninstall" value="1"[#if FULL_UNINSTALL_ON_REMOVE="1"#] checked="checked"[#endif#]>
+            Полное удаление класса StoutBoiler при удалении модуля
+          </label>
+        </div>
+        <span class="help-block small text-danger">Если включено, при удалении модуля из маркета/панели из базы будут удалены класс, все объекты StoutBoiler, свойства и история. Обычно достаточно снять галочку и оставить стандартное поведение (только отвязка и удаление типовых объектов).</span>
+      </div>
+      <input type="hidden" name="view_mode" value="update_settings">
+      <button type="submit" class="btn btn-primary"><#LANG_UPDATE#></button>
+    </form>
+  </div>
+</div>
+
+<div class="panel panel-default">
+  <div class="panel-heading"><h3 class="panel-title" style="margin:0;">Текущие данные с котла</h3></div>
+  <div class="panel-body">
+    <div class="row">
+      <div class="col-sm-6 col-md-2" style="margin-bottom:14px;">
+        <div class="text-muted small">Теплоноситель</div>
+        <div style="font-size:1.75em;line-height:1.2;">[#ActValTempCarrier_d#] <span class="text-muted">°C</span></div>
+      </div>
+      <div class="col-sm-6 col-md-2" style="margin-bottom:14px;">
+        <div class="text-muted small">Уставка носителя</div>
+        <div style="font-size:1.75em;line-height:1.2;">[#SetTempCarrier_d#] <span class="text-muted">°C</span></div>
+      </div>
+      <div class="col-sm-6 col-md-2" style="margin-bottom:14px;">
+        <div class="text-muted small">Комната / уставка</div>
+        <div style="font-size:1.75em;line-height:1.2;">[#TempInRoom_d#] / [#setTempRoom_d#] <span class="text-muted">°C</span></div>
+      </div>
+      <div class="col-sm-6 col-md-2" style="margin-bottom:14px;">
+        <div class="text-muted small">ГВС / уставка</div>
+        <div style="font-size:1.75em;line-height:1.2;">[#temperatureOfDHW_d#] / [#settedTemperatureOfDHW_d#] <span class="text-muted">°C</span></div>
+      </div>
+      <div class="col-sm-6 col-md-2" style="margin-bottom:14px;">
+        <div class="text-muted small">Давление</div>
+        <div style="font-size:1.75em;line-height:1.2;">[#ActPress_d#] <span class="text-muted">бар</span></div>
+      </div>
+    </div>
+    <p class="text-muted small" style="margin-bottom:0;">[#Err_str#]</p>
+  </div>
+</div>
+
+<div class="panel panel-primary">
+  <div class="panel-heading"><h3 class="panel-title" style="margin:0;">Задать на котле</h3></div>
+  <div class="panel-body">
+    <p class="small text-muted" style="margin-top:0;">Сейчас на котле: <strong>[#ModeStat#]</strong> (код режима <code>setMode</code> = [#setMode#]). Подробности — в <a href="?view_mode=show_help">справке</a>.</p>
+    <form action="?" method="post" class="form-horizontal">
+      <div class="row">
+        <div class="col-md-12" style="margin-bottom:10px;">
+          <span class="label label-default">Температуры</span>
+        </div>
+      </div>
+      <div class="row">
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>Уставка ГВС, °C</label>
+            <input type="number" step="0.5" name="settedTemperatureOfDHW" class="form-control" value="[#settedTemperatureOfDHW#]" placeholder="напр. 55">
+          </div>
+        </div>
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>Уставка теплоносителя, °C</label>
+            <input type="number" step="0.5" name="SetTempCarrier" class="form-control" value="[#SetTempCarrier#]" placeholder="напр. 65">
+          </div>
+        </div>
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>Уставка комнаты, °C</label>
+            <input type="number" step="0.1" name="setTempRoom" class="form-control" value="[#setTempRoom#]" placeholder="напр. 21">
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="col-md-12" style="margin-bottom:10px;">
+          <span class="label label-default">ГВС и режим</span>
+        </div>
+      </div>
+      <div class="row">
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>ГВС вкл / выкл</label>
+            <select name="settedDHWmode" class="form-control">
+              <option value="">— не менять —</option>
+              <option value="0" [#if settedDHWmode="0"#]selected[#endif#]>Выключено</option>
+              <option value="1" [#if settedDHWmode="1"#]selected[#endif#]>Включено</option>
+            </select>
+          </div>
+        </div>
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>Режим работы (код на котёл)</label>
+            <select name="setMode" id="setMode" class="form-control">
+              <option value="0" [#if setMode="0"#]selected="selected"[#endif#]>0 — Отопление</option>
+              <option value="1" [#if setMode="1"#]selected="selected"[#endif#]>1 — Недельный</option>
+              <option value="2" [#if setMode="2"#]selected="selected"[#endif#]>2 — Комнатный</option>
+              <option value="3" [#if setMode="3"#]selected="selected"[#endif#]>3 — Уличный</option>
+              <option value="4" [#if setMode="4"#]selected="selected"[#endif#]>4 — Антизамерзание</option>
+            </select>
+            <span class="help-block small">В запрос <code>switch_mode</code> уходит число 0…4, как у остальных уставок.</span>
+          </div>
+        </div>
+        <div class="col-sm-6 col-md-4">
+          <div class="form-group">
+            <label>Уличная зависимость (SetDepNumber)</label>
+            <input type="number" name="SetDepNumber" class="form-control" value="[#SetDepNumber#]" placeholder="для режима «Уличный»">
+          </div>
+        </div>
+      </div>
+      <hr style="margin:12px 0 18px;">
+      <input type="hidden" name="view_mode" value="apply_boiler_controls">
+      <button type="submit" class="btn btn-primary btn-lg"><i class="glyphicon glyphicon-send"></i> Отправить на котёл</button>
+    </form>
+  </div>
+</div>
+
+[#inc about.html#]
+<script type="text/javascript">
+(function (w, $) {
+  var el = w.document.getElementById('stout_boiler_status');
+  if (!el || !$ || typeof $.getJSON !== 'function') {
+    return;
+  }
+  var base = w.location.href.split('#')[0];
+  var sep = base.indexOf('?') >= 0 ? '&' : '?';
+  var url = base + sep + 'ajax=boiler_status';
+  function paint(d) {
+    if (!d || d.no_ip || d.no_object) {
+      return;
+    }
+    if (typeof d.alive === 'undefined' || d.alive === null) {
+      return;
+    }
+    el.className = (d.alive == 1) ? 'text-success' : 'text-danger';
+    el.style.fontWeight = '600';
+    el.style.whiteSpace = 'nowrap';
+    el.textContent = (d.alive == 1) ? 'Доступен' : 'Недоступен';
+  }
+  function tick() {
+    $.getJSON(url, paint);
+  }
+  setInterval(tick, 90000);
+})(window, typeof window.jQuery !== 'undefined' ? window.jQuery : null);
+</script>
+[#endif#]
+
+[#if VIEW_MODE="show_help"#]
+[#inc help/help_ru.html#]
+[#endif#]
