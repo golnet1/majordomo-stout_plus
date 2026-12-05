@@ -29,6 +29,18 @@ class stout_plus extends module
         'setMode',                // режим (число, как в JSON main_params); на котёл: POST JSON switch_mode
         'SetDepNumber',           // уличный режим: JSON change_outtrg
         'settedDHWmode',          // ГВС вкл 1 / выкл 0 → JSON switch_dhw
+        'iweekSchedule',          // недельное расписание → POST JSON set_iweek_schedule
+        'amountActiveLevelsAtNight', // макс. мощность ночью → форма /apply_power_day
+        'amountActiveLevelsPerDay',  // макс. мощность днём → форма /apply_power_day
+        'dayTime',                   // время режима «день» → форма /apply_power_day
+        'nightTime',                 // время режима «ночь» → форма /apply_power_day
+        'Antil_trn',                 // антилегионелла вкл/выкл → форма /apply_alig_page
+        'Antil_temp',                // температура антилегионеллы → форма /apply_alig_page
+        'Antil_wday_str',            // день недели антилегионеллы → форма /apply_alig_page
+        'set_time_legionella',       // час включения антилегионеллы → форма /apply_alig_page
+        'SetMaxTempCarrier',         // макс. температура теплоносителя → форма /apply_other_page
+        'PumpLag',                   // выбег насоса → форма /apply_other_page
+        'DHWLevel',                  // мощность ГВС → POST JSON change_pwrlst
     );
 
     public function __construct()
@@ -717,14 +729,15 @@ class stout_plus extends module
             return true;
         }
         $hasSetMode = isset($requested['setMode']);
-        $maxAttempts = $hasSetMode ? 4 : 1;
+        $retryField = $hasSetMode ? 'setMode' : (isset($requested['settedTemperatureOfDHW']) ? 'settedTemperatureOfDHW' : null);
+        $maxAttempts = $retryField !== null ? 4 : 1;
         $bad = array();
         for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
             if ($attempt === 0) {
                 $this->writeDebug('verify: ждём 0,9 с и запрашиваем /main_params (попытка ' . ($attempt + 1) . '/' . $maxAttempts . '): ' . implode(', ', array_keys($requested)));
                 usleep(900000);
             } else {
-                $this->writeDebug('verify: задержка перед повторной сверкой setMode, 1,2 с (попытка ' . ($attempt + 1) . '/' . $maxAttempts . ')');
+                $this->writeDebug('verify: задержка перед повторной сверкой ' . $retryField . ', 1,2 с (попытка ' . ($attempt + 1) . '/' . $maxAttempts . ')');
                 usleep(1200000);
             }
             $j = $this->httpGetJson($obj, '/main_params', true);
@@ -741,17 +754,17 @@ class stout_plus extends module
                 $this->writeDebug('verify: ИТОГ — проверяемые поля совпали с /main_params (в пределах допуска)');
                 return true;
             }
-            if (!$hasSetMode) {
+            if ($retryField === null) {
                 break;
             }
-            $onlyRetryForMode = false;
+            $onlyRetryForField = false;
             foreach ($bad as $line) {
-                if (strpos($line, 'setMode:') === 0) {
-                    $onlyRetryForMode = true;
+                if (strpos($line, $retryField . ':') === 0) {
+                    $onlyRetryForField = true;
                     break;
                 }
             }
-            if (!$onlyRetryForMode) {
+            if (!$onlyRetryForField) {
                 break;
             }
         }
@@ -822,8 +835,9 @@ class stout_plus extends module
 
     /**
      * POST JSON на http://IP/имя_обработчика (тело [значение]), как у контроллера котла Stout в LAN.
+     * Если передан $rawBody, он отправляется как есть (например, расписание целиком).
      */
-    protected function httpPostJsonBracket($obj, $endpoint, $value)
+    protected function httpPostJsonBracket($obj, $endpoint, $value, $rawBody = null)
     {
         $ip = $this->connIp($obj);
         if ($ip === '') {
@@ -833,7 +847,7 @@ class stout_plus extends module
         $pass = $this->connPassword($obj);
         $endpoint = ltrim((string)$endpoint, '/');
         $url = 'http://' . $ip . '/' . $endpoint;
-        $body = $this->formatJsonBracketBody($endpoint, $value);
+        $body = $rawBody === null ? $this->formatJsonBracketBody($endpoint, $value) : (string)$rawBody;
         $this->writeDebug('jsonApi POST ' . $url . ' body=' . $body);
 
         $cookieFile = $this->cookiePath($ip, $login);
@@ -1154,6 +1168,16 @@ class stout_plus extends module
         }
         $vf = $this->verifyDeviceFieldsFromMdProps(array($mdProp => $apiValue));
         if (!$this->verifyWriteAgainstMainParams($obj, $vf)) {
+            /* Уставка ГВС при выключенном ГВС: пока уставка на котле пустая,
+               POST /change_dhwtrg принимается (HTTP 201), но значение не
+               сохраняется. Не теряем введённое число — держим его в объекте
+               до включения ГВС, а при включении отправим на котёл
+               (см. handleWritableSettedDHWmode). */
+            if ($mdProp === 'settedTemperatureOfDHW' && $this->deviceDhwTargetIsEmptyWhileOff($obj)) {
+                $this->objectSetPropertyNoStoutLink($obj, $mdProp, $apiValue);
+                DebMes('stout_plus_write: уставка ГВС удержана в объекте (ГВС выключен, котёл пуст): ' . $apiValue, 'stout_plus');
+                return true;
+            }
             return false;
         }
         $this->objectSetPropertyNoStoutLink($obj, $mdProp, $apiValue);
@@ -1162,6 +1186,23 @@ class stout_plus extends module
         }
         DebMes('stout_plus_write: JSON ' . $endpoint . ' ← ' . $mdProp . '=' . $apiValue, 'stout_plus');
         return true;
+    }
+
+    /**
+     * Котёл держит пустую уставку ГВС, если ГВС выключен и уставка ещё не
+     * задавалась; в этом состоянии он игнорирует /change_dhwtrg.
+     */
+    protected function deviceDhwTargetIsEmptyWhileOff($obj)
+    {
+        $j = $this->httpGetJson($obj, '/main_params', true);
+        if (!is_object($j)) {
+            return false;
+        }
+        if (isset($j->settedDHWmode) && (int)$j->settedDHWmode !== 0) {
+            return false;
+        }
+        return !isset($j->settedTemperatureOfDHW)
+            || trim((string)$j->settedTemperatureOfDHW) === '';
     }
 
     /** @return array имя свойства объекта => handleWritable* */
@@ -1174,6 +1215,18 @@ class stout_plus extends module
             'settedTemperatureOfDHW' => 'handleWritableSettedTemperatureOfDHW',
             'SetDepNumber' => 'handleWritableSetDepNumber',
             'settedDHWmode' => 'handleWritableSettedDHWmode',
+            'iweekSchedule' => 'handleWritableIweekSchedule',
+            'amountActiveLevelsAtNight' => 'handleWritableAmountActiveLevelsAtNight',
+            'amountActiveLevelsPerDay' => 'handleWritableAmountActiveLevelsPerDay',
+            'dayTime' => 'handleWritableDayTime',
+            'nightTime' => 'handleWritableNightTime',
+            'Antil_trn' => 'handleWritableAntilTrn',
+            'Antil_temp' => 'handleWritableAntilTemp',
+            'Antil_wday_str' => 'handleWritableAntilWday',
+            'set_time_legionella' => 'handleWritableLegionellaTime',
+            'SetMaxTempCarrier' => 'handleWritableSetMaxTempCarrier',
+            'PumpLag' => 'handleWritablePumpLag',
+            'DHWLevel' => 'handleWritableDHWLevel',
         );
     }
 
@@ -1215,7 +1268,378 @@ class stout_plus extends module
     /** ГВС вкл/выкл: switch_dhw [1|0] */
     protected function handleWritableSettedDHWmode($obj, $value)
     {
-        return $this->commitWritableJsonProperty($obj, 'settedDHWmode', $value);
+        $on = (int)(float)$value !== 0;
+        if (!$this->commitWritableJsonProperty($obj, 'settedDHWmode', $value)) {
+            return false;
+        }
+        /* При включении ГВС отправляем уставку, сохранённую в объекте: пока
+           ГВС был выключен и уставка на котле пустая, он её не принимал. */
+        if ($on) {
+            $wanted = trim((string)$obj->getProperty('settedTemperatureOfDHW'));
+            if ($wanted !== '' && is_numeric(str_replace(',', '.', $wanted))) {
+                $this->commitWritableJsonProperty($obj, 'settedTemperatureOfDHW', $wanted);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Недельное расписание: значение — JSON-массив строк устройства Stout
+     * [дни Пн–Вс, начало, конец, температура×10, активен]. Собираем тело
+     * {"scheds":[...],"week":[...]} и POSTим на /set_iweek_schedule.
+     */
+    protected function handleWritableIweekSchedule($obj, $value)
+    {
+        $rows = $value;
+        if (is_string($rows)) {
+            $dec = json_decode($rows, true);
+            $rows = is_array($dec) ? $dec : null;
+        }
+        if (!is_array($rows)) {
+            DebMes('stout_plus_write: iweekSchedule — ожидался JSON-массив', 'stout_plus');
+            return false;
+        }
+
+        $scheds = array();
+        /* Как и страница /all_iweek_sched: по умолчанию 22.0 °C, активные
+           строки перекрывают часы своих дней. Температура в десятых долях. */
+        $arr = array_fill(0, 7, array_fill(0, 24, 220));
+        $snum = 0;
+        foreach ($rows as $row) {
+            if (!is_array($row) || count($row) < 11) {
+                continue;
+            }
+            $days = array();
+            for ($j = 0; $j < 7; $j++) {
+                $days[$j] = !empty($row[$j]) ? 1 : 0;
+            }
+            $start = max(0, min(23, (int)$row[7]));
+            $end = max($start + 1, min(24, (int)$row[8]));
+            $temp = max(0, min(400, (int)round((float)$row[9])));
+            $active = !empty($row[10]) ? 1 : 0;
+
+            $sched = array('SchedNum' => (string)$snum);
+            for ($j = 0; $j < 7; $j++) {
+                $sched[(string)$j] = $days[$j];
+            }
+            $sched['7'] = $start;
+            $sched['8'] = $end;
+            $sched['9'] = $temp;
+            $sched['10'] = $active;
+            $scheds[] = $sched;
+
+            if ($active) {
+                for ($j = 0; $j < 7; $j++) {
+                    if (!$days[$j]) {
+                        continue;
+                    }
+                    for ($h = $start; $h < $end; $h++) {
+                        $arr[$j][$h] = $temp;
+                    }
+                }
+            }
+            $snum++;
+        }
+
+        $week = array();
+        $names = array('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun');
+        foreach ($names as $i => $day) {
+            $w = array('day' => $day);
+            for ($h = 0; $h < 24; $h++) {
+                $w[str_pad((string)$h, 2, '0', STR_PAD_LEFT)] = (int)$arr[$i][$h];
+            }
+            $week[] = $w;
+        }
+
+        $payload = json_encode(array('scheds' => $scheds, 'week' => $week), JSON_UNESCAPED_UNICODE);
+        if ($payload === false) {
+            return false;
+        }
+        if (!$this->httpPostJsonBracket($obj, 'set_iweek_schedule', null, $payload)) {
+            return false;
+        }
+
+        $this->objectSetPropertyNoStoutLink($obj, 'iweekSchedule', json_encode($rows, JSON_UNESCAPED_UNICODE));
+        $this->applySchedule($obj, $rows);
+        DebMes('stout_plus_write: iweekSchedule ← ' . count($scheds) . ' строк', 'stout_plus');
+        return true;
+    }
+
+    /**
+     * Значение option по индексу из HTML страницы /set_add_data. Берём именно
+     * value из разметки котла (в его кодировке), а не свою подпись: так форма
+     * принимает выбор независимо от языка и кодировки страницы.
+     *
+     * @return string|null
+     */
+    protected function selectOptionValueByIndex($html, $name, $index)
+    {
+        if ($html === '' || !is_string($html)) {
+            return null;
+        }
+        $re = '/<select\b[^>]*\bname\s*=\s*("|\')' . preg_quote($name, '/') . '\1[^>]*>(.*?)<\/select>/is';
+        if (!preg_match($re, $html, $sm)) {
+            return null;
+        }
+        if (!preg_match_all('/<option\b[^>]*\bvalue\s*=\s*("|\')([^"\']*)\1/i', $sm[2], $om, PREG_SET_ORDER)) {
+            return null;
+        }
+        $vals = array();
+        foreach ($om as $o) {
+            $vals[] = html_entity_decode($o[2], ENT_QUOTES | ENT_HTML401, 'UTF-8');
+        }
+        $index = (int)$index;
+        return isset($vals[$index]) ? $vals[$index] : null;
+    }
+
+    /**
+     * POST формы /set_add_data на один из её обработчиков (/apply_power_day,
+     * /apply_alig_page, /apply_other_page). В отличие от httpPostMergedForm
+     * страницу берём у /set_add_data, а не у обработчика: иначе в POST не
+     * попадут текущие значения остальных полей и можно затереть настройки.
+     *
+     * @param array $fields        поля формы => значения (строки)
+     * @param array $selectIndexes select => индекс выбранного option
+     */
+    protected function httpPostSetAddDataForm($obj, $applyPath, array $fields, array $selectIndexes = array())
+    {
+        $ip = $this->connIp($obj);
+        if ($ip === '') {
+            return false;
+        }
+        $login = $this->connLogin($obj);
+        $pass = $this->connPassword($obj);
+        $cookieFile = $this->cookiePath($ip, $login);
+        $auth = $this->authenticateForWrite($obj, $cookieFile, '/set_add_data');
+        if (empty($auth['ok'])) {
+            return false;
+        }
+        $html = isset($auth['html']) ? $auth['html'] : '';
+        $post = $this->parseFormInputsFromBoilerHtml($html);
+        foreach ($selectIndexes as $name => $idx) {
+            $val = $this->selectOptionValueByIndex($html, $name, $idx);
+            if ($val === null) {
+                DebMes('stout_plus_write: на /set_add_data нет списка ' . $name . '[' . (int)$idx . ']', 'stout_plus');
+                return false;
+            }
+            $post[$name] = $val;
+        }
+        $post = array_merge($post, $fields);
+        $post['_acuri'] = '/set_add_data';
+
+        $url = 'http://' . $ip . '/' . ltrim($applyPath, '/');
+        $referer = 'http://' . $ip . '/set_add_data';
+        $this->writeDebug('setAddData POST ' . $url . ' (полей ' . count($post) . ')');
+
+        $doPost = function ($useBasic, $useCookie) use ($url, $ip, $referer, $post, $cookieFile, $login, $pass) {
+            $opt = array(
+                CURLOPT_URL => $url,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => http_build_query($post),
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_TIMEOUT => 25,
+                CURLOPT_CONNECTTIMEOUT => 8,
+                CURLOPT_HTTPHEADER => array(
+                    'Content-Type: application/x-www-form-urlencoded',
+                    'Referer: ' . $referer,
+                    'Origin: http://' . $ip,
+                ),
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; rv:120.0) Gecko/20100101 Firefox/120.0',
+            );
+            if ($useCookie) {
+                $opt[CURLOPT_COOKIEJAR] = $cookieFile;
+                $opt[CURLOPT_COOKIEFILE] = $cookieFile;
+            }
+            if ($useBasic && $login !== '' && $pass !== '') {
+                $opt[CURLOPT_HTTPAUTH] = CURLAUTH_ANY;
+                $opt[CURLOPT_USERPWD] = $login . ':' . $pass;
+            }
+            $ch = curl_init();
+            curl_setopt_array($ch, $opt);
+            $resp = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            return array($code, $resp, $err);
+        };
+
+        list($code, $resp, $err) = $doPost(false, true);
+        if ($code === 401 && $login !== '' && $pass !== '') {
+            list($code, $resp, $err) = $doPost(true, true);
+        }
+        if ($code === 401 && $login !== '' && $pass !== '') {
+            list($code, $resp, $err) = $doPost(true, false);
+        }
+        if ($err !== '') {
+            DebMes('stout_plus_write: set_add_data curl ' . $err, 'stout_plus');
+            return false;
+        }
+        if ($code < 200 || $code >= 300) {
+            DebMes('stout_plus_write: set_add_data HTTP ' . $code . ' ' . $applyPath, 'stout_plus');
+            $this->writeDebug('setAddData HTTP ' . $code . ' fragment: ' . $this->debugHttpBodySnippet(is_string($resp) ? $resp : ''));
+            return false;
+        }
+        $this->writeDebug('setAddData OK HTTP ' . $code . ' fragment: ' . $this->debugHttpBodySnippet(is_string($resp) ? $resp : ''));
+        return true;
+    }
+
+    /** Максимальная мощность день/ночь: код 1–6 → option 0–5 на /apply_power_day. */
+    protected function writePowerDayField($obj, $field, $code)
+    {
+        $code = (int)$code;
+        if ($code < 1 || $code > 6) {
+            DebMes('stout_plus_write: ' . $field . ' — ожидался код 1–6, пришло ' . $code, 'stout_plus');
+            return false;
+        }
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_power_day', array(), array($field => $code - 1))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, $field, $code);
+        DebMes('stout_plus_write: /apply_power_day ← ' . $field . '=' . $code, 'stout_plus');
+        return true;
+    }
+
+    protected function handleWritableAmountActiveLevelsAtNight($obj, $value)
+    {
+        return $this->writePowerDayField($obj, 'amountActiveLevelsAtNight', $value);
+    }
+
+    protected function handleWritableAmountActiveLevelsPerDay($obj, $value)
+    {
+        return $this->writePowerDayField($obj, 'amountActiveLevelsPerDay', $value);
+    }
+
+    /** Время режима «день»/«ночь»: ЧЧ:ММ → /apply_power_day. */
+    protected function writePowerTimeField($obj, $field, $value)
+    {
+        $v = trim((string)$value);
+        if (!preg_match('/^(\d{1,2}):(\d{2})$/', $v, $m)) {
+            DebMes('stout_plus_write: ' . $field . ' — ожидалось ЧЧ:ММ, пришло «' . $v . '»', 'stout_plus');
+            return false;
+        }
+        $h = (int)$m[1];
+        $mi = (int)$m[2];
+        if ($h < 0 || $h > 23 || $mi < 0 || $mi > 59) {
+            return false;
+        }
+        $v = str_pad((string)$h, 2, '0', STR_PAD_LEFT) . ':' . str_pad((string)$mi, 2, '0', STR_PAD_LEFT);
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_power_day', array($field => $v))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, $field, $v);
+        DebMes('stout_plus_write: /apply_power_day ← ' . $field . '=' . $v, 'stout_plus');
+        return true;
+    }
+
+    protected function handleWritableDayTime($obj, $value)
+    {
+        return $this->writePowerTimeField($obj, 'dayTime', $value);
+    }
+
+    protected function handleWritableNightTime($obj, $value)
+    {
+        return $this->writePowerTimeField($obj, 'nightTime', $value);
+    }
+
+    /** Антилегионелла: вкл/выкл, температура, день недели → /apply_alig_page. */
+    protected function writeAntilField($obj, $field, $index, $prop, $storeValue)
+    {
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_alig_page', array(), array($field => (int)$index))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, $prop, $storeValue);
+        DebMes('stout_plus_write: /apply_alig_page ← ' . $field . '[' . (int)$index . ']', 'stout_plus');
+        return true;
+    }
+
+    protected function handleWritableAntilTrn($obj, $value)
+    {
+        $v = (int)(float)$value !== 0 ? 1 : 0;
+        return $this->writeAntilField($obj, 'Antil_trn', $v, 'Antil_trn', $v);
+    }
+
+    protected function handleWritableAntilTemp($obj, $value)
+    {
+        $v = (int)(float)$value !== 0 ? 1 : 0;
+        return $this->writeAntilField($obj, 'Antil_temp', $v, 'Antil_temp', $v);
+    }
+
+    protected function handleWritableAntilWday($obj, $value)
+    {
+        $v = (int)$value;
+        if ($v < 0 || $v > 6) {
+            DebMes('stout_plus_write: Antil_wday_str — ожидался 0–6, пришло ' . $value, 'stout_plus');
+            return false;
+        }
+        return $this->writeAntilField($obj, 'Antil_wday_str', $v, 'Antil_wday_str', $v);
+    }
+
+    protected function handleWritableLegionellaTime($obj, $value)
+    {
+        $v = (int)$value;
+        if ($v < 0 || $v > 23) {
+            DebMes('stout_plus_write: set_time_legionella — ожидался час 0–23, пришло ' . $value, 'stout_plus');
+            return false;
+        }
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_alig_page', array('set_time_legionella' => (string)$v))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, 'set_time_legionella', $v);
+        DebMes('stout_plus_write: /apply_alig_page ← set_time_legionella=' . $v, 'stout_plus');
+        return true;
+    }
+
+    /** Макс. температура теплоносителя → /apply_other_page. */
+    protected function handleWritableSetMaxTempCarrier($obj, $value)
+    {
+        $v = (float)str_replace(',', '.', trim((string)$value));
+        if ($v < 20 || $v > 85) {
+            DebMes('stout_plus_write: SetMaxTempCarrier — ожидалось 20–85, пришло ' . $value, 'stout_plus');
+            return false;
+        }
+        $txt = number_format($v, 1, '.', '');
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_other_page', array('SetMaxTempCarrier' => $txt))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, 'SetMaxTempCarrier', $v);
+        DebMes('stout_plus_write: /apply_other_page ← SetMaxTempCarrier=' . $txt, 'stout_plus');
+        return true;
+    }
+
+    /** Выбег насоса: 0–3 → /apply_other_page (поле формы PmpLag). */
+    protected function handleWritablePumpLag($obj, $value)
+    {
+        $v = ((int)$value) & 0x7F;
+        if ($v < 0 || $v > 3) {
+            DebMes('stout_plus_write: PumpLag — ожидался 0–3, пришло ' . $value, 'stout_plus');
+            return false;
+        }
+        if (!$this->httpPostSetAddDataForm($obj, '/apply_other_page', array(), array('PmpLag' => $v))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, 'PumpLag', $v);
+        DebMes('stout_plus_write: /apply_other_page ← PmpLag=' . $v, 'stout_plus');
+        return true;
+    }
+
+    /** Мощность ГВС: код 1–6 → POST /change_pwrlst [код-1]. */
+    protected function handleWritableDHWLevel($obj, $value)
+    {
+        $level = (int)$value;
+        if ($level < 1 || $level > 6) {
+            DebMes('stout_plus_write: DHWLevel — ожидался 1–6, пришло ' . $value, 'stout_plus');
+            return false;
+        }
+        if (!$this->httpPostJsonBracket($obj, 'change_pwrlst', $level - 1)) {
+            return false;
+        }
+        if (!$this->verifyWriteAgainstMainParams($obj, array('DHWLevel' => $level))) {
+            return false;
+        }
+        $this->objectSetPropertyNoStoutLink($obj, 'DHWLevel', $level);
+        DebMes('stout_plus_write: change_pwrlst ← DHWLevel=' . $level, 'stout_plus');
+        return true;
     }
 
     /**
@@ -1320,9 +1744,18 @@ class stout_plus extends module
             $this->objectSetPropertyNoStoutLink($obj, 'Err_str', strip_tags($j->Err_str));
         }
         foreach (array('ActValTempCarrier', 'TempInRoom', 'TempOutAir', 'temperatureOfDHW', 'settedTemperatureOfDHW', 'SetTempCarrier', 'SetDepNumber') as $k) {
-            if (isset($j->$k)) {
-                $this->objectSetPropertyNoStoutLink($obj, $k, is_string($j->$k) ? $j->$k : $j->$k);
+            if (!isset($j->$k)) {
+                continue;
             }
+            /* Пока ГВС выключен и уставка ни разу не задавалась, котёл отдаёт
+               пустые temperatureOfDHW/settedTemperatureOfDHW. Пустым значением
+               не затираем последнее известное: иначе экран «Задано ГВС» гаснет
+               при каждом опросе и кажется, что уставка сбрасывается. */
+            if (($k === 'temperatureOfDHW' || $k === 'settedTemperatureOfDHW')
+                && trim((string)$j->$k) === '') {
+                continue;
+            }
+            $this->objectSetPropertyNoStoutLink($obj, $k, is_string($j->$k) ? $j->$k : $j->$k);
         }
         if (isset($j->DHWLevel)) {
             $this->objectSetPropertyNoStoutLink($obj, 'DHWLevel', (int)$j->DHWLevel);
@@ -1366,6 +1799,22 @@ class stout_plus extends module
         }
         if (isset($j->PmpStat)) {
             $this->objectSetPropertyNoStoutLink($obj, 'PmpStat', (int)$j->PmpStat);
+        }
+        /* Параметры из формы /set_add_data, которые котёл отдаёт в /other_params:
+           мощность день/ночь, время день/ночь, антилегионелла, макс. температура
+           теплоносителя и выбег насоса. Храним коды (0..N), чтобы виджет мог
+           показать их списком. */
+        foreach (array('amountActiveLevelsAtNight', 'amountActiveLevelsPerDay', 'Antil_trn', 'Antil_temp', 'Antil_wday_str', 'set_time_legionella') as $k) {
+            if (isset($j->$k)) {
+                $this->objectSetPropertyNoStoutLink($obj, $k, (int)$j->$k);
+            }
+        }
+        if (isset($j->SetMaxTempCarrier)) {
+            $this->objectSetPropertyNoStoutLink($obj, 'SetMaxTempCarrier', (float)str_replace(',', '.', (string)$j->SetMaxTempCarrier));
+        }
+        if (isset($j->PumpLag)) {
+            /* Младшие 7 бит — выбег (0..3), 0x80 — доступность настройки. */
+            $this->objectSetPropertyNoStoutLink($obj, 'PumpLag', ((int)$j->PumpLag) & 0x7F);
         }
     }
 
@@ -1531,8 +1980,16 @@ class stout_plus extends module
             'PowerLevels_str' => 'Уровни мощности',
             'ActPress' => 'Давление в системе',
             'DHWLevel' => 'Уровень ГВС',
+            'amountActiveLevelsAtNight' => 'Максимальная мощность, ночь',
+            'amountActiveLevelsPerDay' => 'Максимальная мощность, день',
             'dayTime' => 'День с',
             'nightTime' => 'Ночь с',
+            'Antil_trn' => 'Антилегионелла вкл (1/0)',
+            'Antil_temp' => 'Температура антилегионеллы (0=60, 1=70)',
+            'Antil_wday_str' => 'День антилегионеллы (0=Пн…6=Вс)',
+            'set_time_legionella' => 'Час включения антилегионеллы (0–23)',
+            'SetMaxTempCarrier' => 'Макс. температура теплоносителя',
+            'PumpLag' => 'Выбег насоса (0–3)',
             'PmpStat' => 'Насос',
             'scheduleActive' => 'Сейчас по расписанию (1/0)',
             'iweekSchedule' => 'Расписание (JSON)',
@@ -1764,8 +2221,8 @@ class stout_plus extends module
     {
         $this->getConfig();
         $this->linkWritableBoilerPropertiesToModule();
-        $out['VERSION'] = '1.0.1';
-        $out['DATA_V'] = '28-05-26';
+        $out['VERSION'] = '1.0.3';
+        $out['DATA_V'] = '05-12-26';
         if ($this->view_mode === 'show_help') {
             return;
         }
